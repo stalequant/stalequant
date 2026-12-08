@@ -36,7 +36,6 @@ class VenueName(_StringEnum):
     KUCOINFUTURES = "kucoinfutures"
     MEXC = "mexc"
     BITGET = "bitget"
-    BITMEX = "bitmex"
     HTX = "htx"
     CRYPTOCOM = "cryptocom"
     HYPERLIQUID = "hyperliquid"

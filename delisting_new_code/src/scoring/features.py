@@ -17,7 +17,6 @@ import numpy as np
 import pandas as pd
 
 from ..config import (
-    CANDLE_PATH_PREFIX,
     cmc_listings_path,
     coingecko_markets_path,
     hl_raw_dex_meta_ctx_path,
@@ -26,6 +25,7 @@ from ..config import (
 )
 from ..models.venues import VenueName
 from ..symbols import clean_symbol
+from ..venues import recorded_candle_cache_paths
 from .cutoffs import HL_PRIMARY_PERP_DEX_KEY, MIN_NON_HL_MARKET_CAP_USD, SCORE_EXCLUDED_SYMBOLS
 
 logger = logging.getLogger(__name__)
@@ -87,9 +87,7 @@ def load_exchange_features(output_dir: Path) -> dict[str, dict[str, float]]:
     """Aggregate wrapped candle JSON files under ``output_dir`` into venue-level stats."""
     all_coin_data: dict[tuple[str, str, str], dict[str, Any]] = {}
 
-    for path in output_dir.iterdir():
-        if not path.is_file() or not path.name.startswith(f"{CANDLE_PATH_PREFIX}_"):
-            continue
+    for path in recorded_candle_cache_paths(output_dir):
         try:
             raw_text = path.read_text(encoding="utf-8")
             if not raw_text.strip():
@@ -128,6 +126,16 @@ def load_exchange_features(output_dir: Path) -> dict[str, dict[str, float]]:
             ):
                 continue
             all_coin_data[clean_symbol(symbol, venue), kind, venue] = symb_data
+
+    if not all_coin_data:
+        return {
+            "credible_spot_volume": {},
+            "credible_futures_volume": {},
+            "oracle_score": {},
+            "std": {},
+            "intra_day_range": {},
+            "hl_volume": {},
+        }
 
     df = pd.DataFrame(all_coin_data).T
 

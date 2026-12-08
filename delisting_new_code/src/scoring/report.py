@@ -32,6 +32,7 @@ from ..config import scoring_output_path
 from ..config import web_scoring_output_path
 from ..structured_logging import configure_logging
 from ..structured_logging import get_logger
+from ..venues import recorded_candle_cache_paths
 from .features import build_feature_table
 from .features import sig_figs
 
@@ -108,7 +109,7 @@ def _jsonl_summary(label: str, path: Path, ts_key: str = "recorded_at") -> dict[
 def _candle_cache_summary(output_dir: Path, now_ms: int) -> dict[str, Any]:
     summaries = [
         _wrapped_json_summary(path.stem.replace(f"{CANDLE_PATH_PREFIX}_", ""), path, now_ms)
-        for path in sorted(output_dir.glob(f"{CANDLE_PATH_PREFIX}_*.json"))
+        for path in recorded_candle_cache_paths(output_dir)
     ]
     recorded = [item["recorded_at_ms"] for item in summaries if isinstance(item["recorded_at_ms"], int)]
     item_count = sum(item["item_count"] for item in summaries if isinstance(item["item_count"], int))

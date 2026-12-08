@@ -5,8 +5,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Literal
 
+from .config import candle_cache_path
+from .config import hl_spot_candles_path
 from .models.venues import CcxtL2ReturnSetup
 from .models.venues import MarketStyle
 from .models.venues import VenueName
@@ -14,6 +17,7 @@ from .models.venues import VenueName
 __all__ = [
     "REFERENCE_CCXT_SETUPS",
     "REFERENCE_SPOT_FUTURES_BY_EXCHANGE",
+    "recorded_candle_cache_paths",
 ]
 
 SpotFut = Literal["spot", "futures"]
@@ -38,7 +42,6 @@ def _build_reference_ccxt_setups() -> list[CcxtL2ReturnSetup]:
         CcxtL2ReturnSetup(VenueName.BITGET, MarketStyle.FUTURES, "/USDT:USDT"),
         CcxtL2ReturnSetup(VenueName.BITFINEX, MarketStyle.SPOT, "/USDT"),
         CcxtL2ReturnSetup(VenueName.BITFINEX, MarketStyle.FUTURES, "/USDT:USDT"),
-        CcxtL2ReturnSetup(VenueName.BITMEX, MarketStyle.FUTURES, "/USDT:USDT"),
         CcxtL2ReturnSetup(VenueName.HTX, MarketStyle.SPOT, "/USDT"),
         CcxtL2ReturnSetup(VenueName.HTX, MarketStyle.FUTURES, "/USDT:USDT"),
         CcxtL2ReturnSetup(VenueName.CRYPTOCOM, MarketStyle.SPOT, "/USD"),
@@ -56,3 +59,13 @@ REFERENCE_SPOT_FUTURES_BY_EXCHANGE: dict[str, list[SpotFut]] = {
     venue: sorted({setup.market_style.value for setup in REFERENCE_CCXT_SETUPS if setup.venue_name.value == venue})
     for venue in {setup.venue_name.value for setup in REFERENCE_CCXT_SETUPS}
 }
+
+
+def recorded_candle_cache_paths(root: Path) -> list[Path]:
+    """List existing candle caches for markets the recorder tracks."""
+    paths = [
+        candle_cache_path(setup.venue_name, setup.market_style, root)
+        for setup in REFERENCE_CCXT_SETUPS
+    ]
+    paths.append(hl_spot_candles_path(root))
+    return sorted(path for path in paths if path.is_file())

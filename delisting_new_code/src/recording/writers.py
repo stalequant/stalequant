@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from contextlib import suppress
 from json import dump
@@ -12,10 +13,19 @@ from json import dumps
 from json import load
 from json import loads
 from pathlib import Path
+from stat import S_ISREG
 from typing import Any
 from uuid import uuid4
 
+from ..config import CANDLE_INTERVAL
+from ..config import CANDLE_PATH_PREFIX
+from ..config import cmc_listings_path
+from ..config import coincap_assets_path
+from ..config import coingecko_markets_path
+from ..structured_logging import get_logger
 from ..time_utils import utc_ms
+
+logger = get_logger("recording.writers")
 
 DAY_MS = 24 * 60 * 60 * 1000
 JSONL_RETENTION_BY_NAME_MS: dict[str, int] = {
@@ -26,14 +36,64 @@ JSONL_RETENTION_BY_NAME_MS: dict[str, int] = {
     "hl_mark_prices.jsonl": 30 * DAY_MS,
 }
 JSONL_PRUNE_INTERVAL_MS = DAY_MS
-_LAST_JSONL_PRUNE_MS: dict[Path, int] = {}
+_JSONL_PRUNE_RETRY_INTERVAL_MS = 60 * 60 * 1000
+_NEXT_JSONL_PRUNE_MS: dict[Path, int] = {}
+_RECORDER_TEMP_MAX_AGE_MS = DAY_MS
+_RECORDER_TEMP_NAME = re.compile(r"(?P<target>.+)\.[0-9a-f]{32}\.tmp")
+_RECORDER_CACHE_NAMES = {
+    *JSONL_RETENTION_BY_NAME_MS,
+    cmc_listings_path().name,
+    coincap_assets_path().name,
+    coingecko_markets_path().name,
+}
+_CANDLE_CACHE_NAME = re.compile(
+    rf"{CANDLE_PATH_PREFIX}_[a-z0-9]+_(?:spot|futures)_{CANDLE_INTERVAL}\.json"
+)
 
 __all__ = [
     "append_price_line",
     "append_raw_snapshot_jsonl",
+    "cleanup_stale_temp_files",
     "wrapped_json_is_current",
     "write_wrapped_json",
 ]
+
+
+def cleanup_stale_temp_files(output_dir: Path, *, now_ms: int) -> None:
+    """Remove recorder scratch files left behind for at least one day."""
+    cutoff_ns = (now_ms - _RECORDER_TEMP_MAX_AGE_MS) * 1_000_000
+    try:
+        paths = list(output_dir.iterdir())
+    except OSError as exc:
+        logger.warning(
+            "Could not scan for stale recorder temp files",
+            extra={"path": str(output_dir), "error": str(exc)},
+        )
+        return
+
+    removed = 0
+    for path in paths:
+        match = _RECORDER_TEMP_NAME.fullmatch(path.name)
+        if match is None:
+            continue
+        target = match["target"]
+        if target not in _RECORDER_CACHE_NAMES and not _CANDLE_CACHE_NAME.fullmatch(target):
+            continue
+        try:
+            info = path.stat(follow_symlinks=False)
+            if S_ISREG(info.st_mode) and info.st_mtime_ns <= cutoff_ns:
+                path.unlink()
+                removed += 1
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            logger.warning(
+                "Could not remove stale recorder temp file",
+                extra={"path": str(path), "error": str(exc)},
+            )
+    if removed:
+        logger.info("Removed stale recorder temp files", extra={"file_count": removed})
+
 
 def _prune_jsonl_older_than(output_path: Path, cutoff_ms: int) -> None:
     if not output_path.is_file():
@@ -67,25 +127,30 @@ def _prune_jsonl_older_than(output_path: Path, cutoff_ms: int) -> None:
         if kept_count == 0 or removed_count == 0:
             return
 
-        try:
-            tmp_path.replace(output_path)
-        except PermissionError:
-            output_path.unlink(missing_ok=True)
-            tmp_path.replace(output_path)
+        tmp_path.replace(output_path)
     finally:
         with suppress(OSError):
             tmp_path.unlink(missing_ok=True)
+
 
 def _prune_jsonl_for_retention(output_path: Path, recorded_at_ms: int) -> None:
     retention_ms = JSONL_RETENTION_BY_NAME_MS.get(output_path.name)
     if retention_ms is None:
         return
     resolved_path = output_path.resolve()
-    last_pruned_ms = _LAST_JSONL_PRUNE_MS.get(resolved_path)
-    if last_pruned_ms is not None and recorded_at_ms - last_pruned_ms < JSONL_PRUNE_INTERVAL_MS:
+    next_prune_ms = _NEXT_JSONL_PRUNE_MS.get(resolved_path)
+    if next_prune_ms is not None and recorded_at_ms < next_prune_ms:
         return
-    _prune_jsonl_older_than(output_path, recorded_at_ms - retention_ms)
-    _LAST_JSONL_PRUNE_MS[resolved_path] = recorded_at_ms
+    try:
+        _prune_jsonl_older_than(output_path, recorded_at_ms - retention_ms)
+    except OSError as exc:
+        _NEXT_JSONL_PRUNE_MS[resolved_path] = recorded_at_ms + _JSONL_PRUNE_RETRY_INTERVAL_MS
+        logger.warning(
+            "Could not prune recorder JSONL; retrying in one hour",
+            extra={"path": str(output_path), "error": str(exc)},
+        )
+    else:
+        _NEXT_JSONL_PRUNE_MS[resolved_path] = recorded_at_ms + JSONL_PRUNE_INTERVAL_MS
 
 
 def append_raw_snapshot_jsonl(
@@ -135,13 +200,13 @@ def write_wrapped_json(
         "data": data,
     }
     tmp_path = path.with_name(f"{path.name}.{uuid4().hex}.tmp")
-    with tmp_path.open("w", encoding="utf-8") as file_obj:
-        dump(wrapped, file_obj)
     try:
+        with tmp_path.open("w", encoding="utf-8") as file_obj:
+            dump(wrapped, file_obj)
         tmp_path.replace(path)
-    except PermissionError:
-        path.unlink(missing_ok=True)
-        tmp_path.replace(path)
+    finally:
+        with suppress(OSError):
+            tmp_path.unlink(missing_ok=True)
     return path
 
 

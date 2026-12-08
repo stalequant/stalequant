@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from asyncio import gather
 from asyncio import sleep
+from asyncio import to_thread
 
 from ..clients.hyperliquid import fetch_all_dex_mark_snapshots
 from ..config import hl_mark_prices_path
@@ -23,6 +24,7 @@ from .runtime_state import RecorderState
 from .runtime_state import default_recorder_state
 from .timing import ms_until_next_aligned_tick
 from .writers import append_price_line
+from .writers import cleanup_stale_temp_files
 
 __all__ = ["record_iter", "run_forever"]
 
@@ -33,6 +35,7 @@ async def _hourly_hl_raw_loop(state: RecorderState) -> None:
     """Hour-aligned refresh after launch (caller runs first refresh before spawning)."""
     while True:
         await sleep_until_next_hour_boundary(state.now_ms)
+        await to_thread(cleanup_stale_temp_files, state.output_dir, now_ms=state.now_ms())
         logger.info(
             "Hour boundary reached; refreshing HL meta/context and HLP OI",
             extra={"subsystem": "HLHR"},
@@ -88,6 +91,7 @@ async def run_forever(state: RecorderState | None = None) -> None:
     )
     resolved = state if state is not None else default_recorder_state()
     resolved.output_dir.mkdir(parents=True, exist_ok=True)
+    await to_thread(cleanup_stale_temp_files, resolved.output_dir, now_ms=resolved.now_ms())
     logger.info(
         "Running initial HL meta/context and HLP OI refresh",
         extra={"subsystem": "RECD", "output_dir": str(resolved.output_dir)},
