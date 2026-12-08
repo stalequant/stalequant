@@ -89,5 +89,7 @@ The Linux launcher selects `.venv/bin/python`, falling back to `python3.14`.
 Set `PYTHON=/absolute/path/to/python` to override it. It checks the interpreter
 and imports before starting the recorder. The launcher continuously collects data
 and uploads generated reports when configured with a GitHub token.
+At startup and hourly, the recorder removes its temporary files in the data
+directory once they are at least 24 hours old.
 The standalone download contains no historical market data; recording must populate
 the sibling data directory before reports contain useful recommendations.
